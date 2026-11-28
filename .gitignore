@@ -1,0 +1,29 @@
+# Workspace tooling, caches and temporary files
+/.cache/
+/.tmp/
+/.tools/
+
+# Build outputs
+/dist/
+/build/
+*.exe
+*.test
+*.out
+coverage.*
+
+# Runtime data and local configuration (never commit)
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+*.log
+.env
+.env.*
+/.privacy-terms.local
+/local/
+
+# Editors and operating systems
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

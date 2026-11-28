@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Hooks supplement, and never replace, the explicit fresh scan required
+# before every commit.
+set -euo pipefail
+root=$(git rev-parse --show-toplevel)
+"$root/scripts/privacy-scan.sh" staged
+cd "$root"
+# shellcheck source=scripts/env.sh
+. scripts/env.sh
+go run ./tools/repocheck version --staged

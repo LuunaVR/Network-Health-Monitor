@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Enforces one fast forward commit per push and rescans what is being
+# published. Hooks supplement, and never replace, the explicit fresh scan
+# required before every push.
+set -euo pipefail
+remote=$1
+root=$(git rev-parse --show-toplevel)
+cd "$root"
+# shellcheck source=scripts/env.sh
+. scripts/env.sh
+zero=0000000000000000000000000000000000000000
+
+while read -r _local_ref local_sha remote_ref remote_sha; do
+  if [ "$local_sha" = "$zero" ]; then
+    echo "pre-push: deleting $remote_ref requires explicit owner approval; blocked" >&2
+    exit 1
+  fi
+  if [ "$remote_sha" = "$zero" ]; then
+    base=""
+    count=$(git rev-list --count "$local_sha" --not --remotes="$remote")
+  else
+    if ! git cat-file -e "$remote_sha^{commit}" 2>/dev/null; then
+      echo "pre-push: $remote_ref is unknown locally; fetch and compare first" >&2
+      exit 1
+    fi
+    if ! git merge-base --is-ancestor "$remote_sha" "$local_sha"; then
+      echo "pre-push: non fast forward push to $remote_ref; rewriting published history is prohibited" >&2
+      exit 1
+    fi
+    base=$remote_sha
+    count=$(git rev-list --count "$remote_sha..$local_sha")
+  fi
+  if [ "$count" -gt 1 ]; then
+    echo "pre-push: $count outgoing commits for $remote_ref; only one is allowed per push" >&2
+    echo "pre-push: squashing unpublished commits requires owner approval" >&2
+    exit 1
+  fi
+  [ "$count" -eq 1 ] || continue
+  go run ./tools/repocheck commits --verify-signatures --base "$base" --head "$local_sha"
+  go run ./tools/repocheck version --base "${base:-$local_sha}" --head "$local_sha"
+  scripts/privacy-scan.sh history "$base" "$local_sha"
+  scripts/privacy-scan.sh tree "$local_sha"
+done

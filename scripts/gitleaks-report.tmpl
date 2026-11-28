@@ -1,0 +1,3 @@
+{{- /* Location and rule only; never the matched value or line. */ -}}
+{{- range . }}{{ if .Commit }}{{ printf "%.12s" .Commit }}:{{ end }}{{ .File }}:{{ .StartLine }}: {{ .RuleID }}
+{{ end -}}

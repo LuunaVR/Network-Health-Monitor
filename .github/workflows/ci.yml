@@ -1,0 +1,176 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "37 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+  HEAD_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+
+jobs:
+  changes:
+    name: Changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      go: ${{ steps.detect.outputs.go }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: detect
+        run: scripts/ci-changes.sh >>"$GITHUB_OUTPUT"
+
+  commit-format:
+    name: Commit format
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/go
+          key: go-${{ runner.os }}-${{ github.job }}-${{ hashFiles('go.mod', 'go.sum', 'scripts/install-tools.sh') }}
+      - name: Check every introduced commit, its signature and the version
+        run: |
+          . scripts/env.sh
+          . scripts/ci-range.sh
+          go run ./tools/repocheck commits --base "$NHM_BASE" --head "$NHM_HEAD"
+          go run ./tools/repocheck version --base "${NHM_BASE:-$NHM_HEAD}" --head "$NHM_HEAD"
+
+  lint:
+    name: Lint and workflow lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/go
+          key: go-${{ runner.os }}-${{ github.job }}-${{ hashFiles('go.mod', 'go.sum', 'scripts/install-tools.sh') }}
+      - run: scripts/lint.sh
+
+  test:
+    name: Tests
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/go
+          key: go-${{ runner.os }}-${{ github.job }}-${{ hashFiles('go.mod', 'go.sum', 'scripts/install-tools.sh') }}
+      - run: scripts/test.sh -race
+
+  privacy:
+    name: Privacy scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      NHM_SCANNERS: repocheck
+      NHM_PRIVACY_TERMS: ${{ secrets.NHM_PRIVACY_TERMS }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/go
+          key: go-${{ runner.os }}-${{ github.job }}-${{ hashFiles('go.mod', 'go.sum', 'scripts/install-tools.sh') }}
+      - name: Scan source, introduced history and commit identities
+        run: |
+          . scripts/ci-range.sh
+          scripts/privacy-scan.sh tree "$NHM_HEAD"
+          scripts/privacy-scan.sh history "$NHM_BASE" "$NHM_HEAD"
+
+  secrets:
+    name: Secret scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      NHM_SCANNERS: gitleaks
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/go
+          key: go-${{ runner.os }}-${{ github.job }}-${{ hashFiles('go.mod', 'go.sum', 'scripts/install-tools.sh') }}
+      - name: Scan source and introduced history
+        run: |
+          . scripts/ci-range.sh
+          scripts/privacy-scan.sh tree "$NHM_HEAD"
+          scripts/privacy-scan.sh history "$NHM_BASE" "$NHM_HEAD"
+
+  required:
+    name: Required checks
+    if: always()
+    needs: [changes, commit-format, lint, test, privacy, secrets]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Evaluate results
+        env:
+          MANDATORY: ${{ needs.changes.result }} ${{ needs.commit-format.result }} ${{ needs.lint.result }} ${{ needs.privacy.result }} ${{ needs.secrets.result }}
+          OPTIONAL: ${{ needs.test.result }}
+          GO_CHANGED: ${{ needs.changes.outputs.go }}
+        run: |
+          for result in $MANDATORY; do
+            [ "$result" = success ] || { echo "mandatory check result: $result"; exit 1; }
+          done
+          for result in $OPTIONAL; do
+            case "$result/$GO_CHANGED" in
+              success/* | skipped/false) ;;
+              *) echo "optional check result: $result"; exit 1 ;;
+            esac
+          done
+          echo "all required checks passed"
